@@ -338,9 +338,16 @@ struct FilterPanel: View {
         if features.isEmpty {
             // Ten sam tekst na obu urządzeniach: od kroku 5 przeglądarka nie
             // czyta baz Photos sama, miary przywozi wyłącznie eksporter.
-            note("No measures yet. Lightbrary Exporter reads them on the Mac that holds your "
-                 + "library; they arrive here by sync.",
-                 colour: .orange)
+            //
+            // Szary, nie pomarańczowy: to informacja, nie błąd — bez
+            // eksportera aplikacja działa w pełni. I dopiero po wczytaniu
+            // biblioteki: wcześniej miar nie ma z samego powodu ładowania,
+            // a napis wyglądał jak ostrzeżenie przy każdym starcie.
+            if !library.assets.isEmpty {
+                note("No measures yet. Lightbrary Exporter reads them on the Mac that holds your "
+                     + "library; they arrive here by sync.",
+                     colour: .secondary)
+            }
         } else {
             note(filters.feature.hint, colour: .secondary)
         }
