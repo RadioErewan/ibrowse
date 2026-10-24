@@ -2338,17 +2338,6 @@
         }
       }
     },
-    "Request access": {
-      "extractionState": "manual",
-      "localizations": {
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poproś o dostęp"
-          }
-        }
-      }
-    },
     "reset": {
       "extractionState": "manual",
       "localizations": {
@@ -3649,6 +3638,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dostęp do biblioteki zdjęć został odrzucony. Włącz go w Ustawieniach systemowych → Prywatność i ochrona → Zdjęcia."
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Continue": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dalej"
           }
         }
       },

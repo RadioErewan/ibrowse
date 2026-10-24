@@ -451,10 +451,15 @@ struct RootView: View {
                 // ładowania — patrz komentarz przy `screen(_:)`.
                 main
             case .notDetermined:
+                // „Continue", nie „Request access": recenzja iOS 1.1 uznała
+                // przycisk z prośbą o dostęp przed systemowym pytaniem za
+                // nakłanianie do zgody (5.1.1(iv)) i kazała użyć neutralnego
+                // „Continue" albo „Next". Decyzję podejmuje się dopiero
+                // w oknie systemu.
                 Permission(
                     title: "Photo library access",
                     message: "Lightbrary reads photos straight from your library. Nothing leaves this device.",
-                    action: ("Request access", { Task { await library.requestAccess() } })
+                    action: ("Continue", { Task { await library.requestAccess() } })
                 )
             default:
                 Permission(
