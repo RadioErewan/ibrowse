@@ -38,6 +38,19 @@ actor MetadataStore {
     /// przyciskiem, a nie zdaniem — patrz `MetadataPanel`.
     private(set) var needsFullDiskAccess = false
 
+    /// Czy nie wiadomo, którą bibliotekę czytać — nie ma jej tam, gdzie
+    /// szukamy, albo znaleziona nie ma baz. Widok podsuwa wtedy wybór
+    /// biblioteki zamiast ustawień prywatności.
+    private(set) var needsLibraryChoice = false
+
+    /// Biblioteka wskazana ręcznie w eksporterze. Zwykła ścieżka, nie
+    /// zakładka: eksporter nie jest w piaskownicy, a dostęp i tak daje mu
+    /// pełny dostęp do dysku.
+    static let chosenLibraryKey = "exporter.libraryPath"
+
+    /// Biblioteka, którą czytamy, albo `nil`, gdy żadnej nie znaleźliśmy.
+    private(set) var libraryRoot: URL?
+
     deinit {
         sqlite3_close(search)
         sqlite3_close(library)
@@ -69,6 +82,31 @@ actor MetadataStore {
     func currentNeedsFullDiskAccess() -> Bool {
         openIfNeeded()
         return needsFullDiskAccess
+    }
+
+    func currentNeedsLibraryChoice() -> Bool {
+        openIfNeeded()
+        return needsLibraryChoice
+    }
+
+    func currentLibrary() -> URL? {
+        openIfNeeded()
+        return libraryRoot
+    }
+
+    /// Zamyka bazy i zapomina wszystko, co z nich wyczytał — po wskazaniu
+    /// innej biblioteki albo nadaniu uprawnień następne pytanie otwiera od nowa.
+    func reopen() {
+        sqlite3_close(search); search = nil
+        sqlite3_close(library); library = nil
+        sqlite3_close(leo); leo = nil
+        cache = [:]
+        leoCache = nil
+        failure = nil
+        needsFullDiskAccess = false
+        needsLibraryChoice = false
+        libraryRoot = nil
+        opened = false
     }
 
     /// Komplet cech jednego zdjęcia, tak jak je policzył system.
@@ -620,8 +658,27 @@ actor MetadataStore {
         opened = true
 
         guard let root = Self.libraryURL() else {
-            failure = "Couldn't find a Photos library in ~/Pictures."
+            needsLibraryChoice = true
+            failure = "Couldn't find your Photos library. Choose the library Photos uses."
             return
+        }
+        libraryRoot = root
+
+        // Brak uprawnień i brak plików trzeba rozróżnić, **zanim** spróbujemy
+        // otworzyć bazy. Dawniej oba kończyły się tym samym „potrzebny pełny
+        // dostęp do dysku" — a użytkownik z biblioteką na dysku zewnętrznym
+        // i starą, pustą biblioteką w ~/Pictures nadawał uprawnienie, restartował
+        // Maca i dalej widział to samo zdanie (zgłoszenie z 28 listopada 2026).
+        let database = root.appending(path: "database")
+        do {
+            _ = try FileManager.default.contentsOfDirectory(atPath: database.path)
+        } catch let error as NSError where Self.isMissing(error) {
+            needsLibraryChoice = true
+            failure = "“\(root.deletingPathExtension().lastPathComponent)” has no library database. "
+                + "Is it the library Photos uses? Choose the right one."
+            return
+        } catch {
+            // Odmowa dostępu (EPERM) — właściwa droga to uprawnienie.
         }
 
         search = Self.open(root.appending(path: "database/search/psi.sqlite"))
@@ -638,16 +695,55 @@ actor MetadataStore {
         }
     }
 
-    /// Domyślna lokalizacja, a gdy jej nie ma — pierwszy pakiet w ~/Pictures.
-    private static func libraryURL() -> URL? {
+    private static func isMissing(_ error: NSError) -> Bool {
+        if error.domain == NSCocoaErrorDomain {
+            return error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError
+        }
+        return error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT)
+    }
+
+    /// Która biblioteka, w kolejności pewności:
+    ///
+    /// 1. wskazana ręcznie w eksporterze;
+    /// 2. domyślna biblioteka aplikacji Zdjęcia — zakładka w jej ustawieniach.
+    ///    To ta, którą otwierają Zdjęcia, i zwykle zarazem systemowa, czyli ta,
+    ///    którą widzi PhotoKit. Dawniej szukaliśmy tylko w ~/Pictures, więc
+    ///    biblioteka na dysku zewnętrznym była niewidoczna;
+    /// 3. standardowa nazwa w ~/Pictures;
+    /// 4. pierwszy pakiet w ~/Pictures, który ma bazę — pusta, porzucona
+    ///    biblioteka nie przesłania tej prawdziwej.
+    static func libraryURL() -> URL? {
+        let files = FileManager.default
+        if let chosen = UserDefaults.standard.string(forKey: chosenLibraryKey),
+           files.fileExists(atPath: chosen) {
+            return URL(fileURLWithPath: chosen)
+        }
+        if let photos = photosDefaultLibrary(), files.fileExists(atPath: photos.path) {
+            return photos
+        }
+
         let pictures = URL.picturesDirectory
         let standard = pictures.appending(path: "Photos Library.photoslibrary")
-        if FileManager.default.fileExists(atPath: standard.path) { return standard }
+        if files.fileExists(atPath: standard.path) { return standard }
 
-        let contents = try? FileManager.default.contentsOfDirectory(
-            at: pictures, includingPropertiesForKeys: nil
+        let packages = (try? files.contentsOfDirectory(at: pictures, includingPropertiesForKeys: nil))?
+            .filter { $0.pathExtension == "photoslibrary" } ?? []
+        return packages.first { files.fileExists(atPath: $0.appending(path: "database").path) }
+            ?? packages.first
+    }
+
+    private static func photosDefaultLibrary() -> URL? {
+        let preferences = FileManager.default.homeDirectoryForCurrentUser.appending(
+            path: "Library/Containers/com.apple.Photos/Data/Library/Preferences/com.apple.Photos.plist"
         )
-        return contents?.first { $0.pathExtension == "photoslibrary" }
+        guard let values = NSDictionary(contentsOf: preferences) as? [String: Any],
+              let bookmark = values["IPXDefaultLibraryURLBookmark"] as? Data
+        else { return nil }
+        var stale = false
+        return try? URL(
+            resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+            relativeTo: nil, bookmarkDataIsStale: &stale
+        )
     }
 
     private static func open(_ url: URL) -> OpaquePointer? {

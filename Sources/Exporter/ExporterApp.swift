@@ -98,8 +98,18 @@ struct ExporterMenu: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if exporter.needsLibraryChoice {
+                Button("Choose Photos library…") { exporter.chooseLibrary() }
+            }
+
             Divider()
 
+            HStack {
+                LabeledContent("Photos library", value: exporter.libraryName ?? "not found")
+                    .font(.callout)
+                Button("Change…") { exporter.chooseLibrary() }
+                    .controlSize(.small)
+            }
             LabeledContent("Shared folder", value: exporter.folderName ?? "not chosen")
                 .font(.callout)
             HStack {

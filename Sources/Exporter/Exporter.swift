@@ -1,6 +1,7 @@
 import AppKit
 import Photos
 import ServiceManagement
+import UniformTypeIdentifiers
 
 /// Czyta bazy biblioteki Photos i zapisuje plik z cechami do folderu wymiany.
 ///
@@ -19,6 +20,9 @@ final class Exporter: ObservableObject {
     @Published private(set) var isWorking = false
     @Published private(set) var status: String?
     @Published private(set) var needsFullDiskAccess = false
+    /// Nie wiadomo, którą bibliotekę czytać — patrz `MetadataStore.libraryURL`.
+    @Published private(set) var needsLibraryChoice = false
+    @Published private(set) var libraryName: String?
     @Published private(set) var lastExport: Date?
     @Published private(set) var lastCount: Int
     @Published private(set) var folderName: String?
@@ -109,12 +113,15 @@ final class Exporter: ObservableObject {
         let terms = await store.searchTerms()
         status = "Reading places, people and camera details…"
         let panels = await store.panels()
+        libraryName = await store.currentLibrary()?.deletingPathExtension().lastPathComponent
         guard !features.isEmpty || !measures.isEmpty else {
             needsFullDiskAccess = await store.currentNeedsFullDiskAccess()
+            needsLibraryChoice = await store.currentNeedsLibraryChoice()
             status = await store.currentFailure() ?? "The library database has no computed measures yet."
             return
         }
         needsFullDiskAccess = false
+        needsLibraryChoice = false
 
         status = "Matching photos…"
         let options = PHFetchOptions()
@@ -161,6 +168,15 @@ final class Exporter: ObservableObject {
             defaults.set(digest, forKey: Self.digestKey)
         }
 
+        // Bazy pełne, a nic nie pasuje do zdjęć z PhotoKit — czytamy inną
+        // bibliotekę niż ta, którą system ma za swoją.
+        if payload.features.isEmpty && !localIDs.isEmpty {
+            needsLibraryChoice = true
+            status = "“\(libraryName ?? "This library")” doesn't match the photos Photos shows. "
+                + "Choose the library set as the System Photo Library in Photos → Settings → General."
+            return
+        }
+
         lastExport = .now
         lastCount = payload.features.count
         defaults.set(lastExport, forKey: Self.lastExportKey)
@@ -187,6 +203,29 @@ final class Exporter: ObservableObject {
         folderName = SyncFolder.displayName
         status = nil
         Task { await export() }
+    }
+
+    /// Ręczny wybór biblioteki, gdy samo szukanie trafia w złą albo w żadną.
+    func chooseLibrary() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.treatsFilePackagesAsDirectories = false
+        if let type = UTType(filenameExtension: "photoslibrary") {
+            panel.allowedContentTypes = [type]
+        }
+        panel.directoryURL = URL.picturesDirectory
+        panel.prompt = "Choose"
+        panel.message = "Choose the library Photos uses — the one set as the System Photo Library in Photos → Settings → General."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        UserDefaults.standard.set(url.path, forKey: MetadataStore.chosenLibraryKey)
+        status = nil
+        needsLibraryChoice = false
+        Task {
+            await MetadataStore.shared.reopen()
+            await export()
+        }
     }
 
     func openFullDiskAccessSettings() {
