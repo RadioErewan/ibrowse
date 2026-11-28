@@ -30,6 +30,9 @@ macOS 27 or later, Apple silicon.
   already shows you about your own photos.
 - **Permissions:** photo library access. On macOS 27 that is enough; Full Disk
   Access is only a fallback if it reports that it cannot read the library.
+- **Which library:** the one Photos uses, wherever it lives — also on an
+  external drive. The menu shows its name; **Change…** picks another one if
+  you keep several libraries.
 
 It exports on its own a few minutes after your library stops changing, and
 **Export now** in the menu does it straight away.
